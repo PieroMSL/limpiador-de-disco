@@ -5,6 +5,8 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  # Con una etiqueta elegida, vuelve a compilar y completa su release.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -97,4 +99,9 @@ jobs:
           cd salida
           test "$(ls | wc -l)" -eq 5
           sha256sum * > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Limpiador de disco ${GITHUB_REF_NAME#v}" --notes-file ../NOTAS.md *
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber *
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file ../NOTAS.md
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Limpiador de disco ${GITHUB_REF_NAME#v}" --notes-file ../NOTAS.md *
+          fi

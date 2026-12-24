@@ -32,6 +32,8 @@ Limpieza y las copias repetidas que elijas «borrar para siempre» no pasan por 
 | Revisión diaria | Programador de tareas | systemd | launchd |
 | Lista de programas | Registro | dpkg, rpm o pacman | Aplicaciones |
 
+Los discos virtuales o de red no permiten el análisis rápido: la app los recorre con el normal.
+
 En macOS, para medir también Correo, Safari y la papelera, da a la app **Acceso total al disco** en Privacidad y seguridad.
 
 ## Compilar

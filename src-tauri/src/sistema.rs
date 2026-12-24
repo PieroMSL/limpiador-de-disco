@@ -109,18 +109,29 @@ pub fn file_id(path: &Path) -> Option<(u64, u64, u64)> {
 
 /// Borra un archivo; en Windows también si es de solo lectura.
 pub fn remove(path: &Path) -> bool {
-    if fs::remove_file(path).is_ok() {
-        return true;
+    fs::remove_file(path).is_ok() || remove_readonly(path)
+}
+#[cfg(windows)]
+fn remove_readonly(path: &Path) -> bool {
+    let Ok(st) = fs::symlink_metadata(path) else { return false };
+    let mut p = st.permissions();
+    if !p.readonly() {
+        return false;
     }
-    #[cfg(windows)]
-    if let Ok(st) = fs::symlink_metadata(path) {
-        let mut p = st.permissions();
-        if p.readonly() {
-            #[allow(clippy::permissions_set_readonly_false)]
-            p.set_readonly(false);
-            return fs::set_permissions(path, p).is_ok() && fs::remove_file(path).is_ok();
-        }
+    #[allow(clippy::permissions_set_readonly_false)]
+    p.set_readonly(false);
+    if fs::set_permissions(path, p.clone()).is_err() {
+        return false;
     }
+    let done = fs::remove_file(path).is_ok();
+    if !done {
+        p.set_readonly(true);
+        let _ = fs::set_permissions(path, p);
+    }
+    done
+}
+#[cfg(unix)]
+fn remove_readonly(_: &Path) -> bool {
     false
 }
 
@@ -246,6 +257,7 @@ pub struct Program {
     pub drive: String,
     pub date: String,
     #[serde(skip)]
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub place: String,
 }
 

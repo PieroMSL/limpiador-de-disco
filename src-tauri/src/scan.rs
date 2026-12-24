@@ -294,8 +294,11 @@ mod fast {
             let _ = (fs::remove_file(done), fs::remove_file(pct));
             match out {
                 Some(Out::Ok(r)) => install(&d.root, *r, true)?,
-                Some(Out::Error(e)) => return Err(format!("{} {e}", &d.root[..2]).into()),
-                None => return Err("El análisis rápido dejó un resultado ilegible.".into()),
+                // Discos virtuales, de red o cifrados no dejan leer su índice: se recorren sus carpetas.
+                Some(Out::Error(_)) | None => {
+                    begin(d);
+                    install(&d.root, scan_tree(&d.root, &d.mounts)?, false)?;
+                }
             }
         }
         Ok(())
