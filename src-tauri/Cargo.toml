@@ -1,0 +1,38 @@
+[package]
+name = "limpiador-de-disco"
+version = "1.0.0"
+description = "Analiza tus discos, recomienda qué borrar y lo limpia con seguridad"
+edition = "2021"
+rust-version = "1.89"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+dirs = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sysinfo = { version = "0.37", default-features = false, features = ["disk", "system"] }
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+trash = { version = "5", default-features = false, features = ["coinit_apartmentthreaded"] }
+
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1"
+windows-sys = { version = "0.60", features = [
+  "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_System_Threading",
+  "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+] }
+winreg = "0.55"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "s"
+strip = true

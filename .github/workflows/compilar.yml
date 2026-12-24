@@ -1,0 +1,100 @@
+name: Compilar
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compilar:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nombre: windows, os: windows-latest, args: "--bundles nsis" }
+          - { nombre: linux, os: ubuntu-22.04, args: "--bundles deb,rpm,appimage" }
+          - { nombre: macos, os: macos-latest, args: "--target universal-apple-darwin --bundles dmg" }
+    name: ${{ matrix.nombre }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Librerías de Linux
+        if: matrix.nombre == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf rpm xdg-utils file
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          if [ "${{ matrix.nombre }}" = macos ]; then rustup target add x86_64-apple-darwin aarch64-apple-darwin; fi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ${{ matrix.nombre }}
+      - name: Pruebas
+        working-directory: src-tauri
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: Instaladores
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: npx -y @tauri-apps/cli@2.13.1 build ${{ matrix.args }} -- --locked
+      - name: Reunir archivos
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          test "$v" = "$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)"
+          mkdir salida
+          n="Limpiador-de-disco-$v"
+          tomar() { test "$(ls $1 | wc -l)" -eq 1; cp $1 "salida/$n-$2"; }
+          b="src-tauri/target"
+          IFS=$'\n'
+          case "${{ matrix.nombre }}" in
+            windows) tomar "$b/release/bundle/nsis/*-setup.exe" windows-x64-instalador.exe ;;
+            macos) tomar "$b/universal-apple-darwin/release/bundle/dmg/*.dmg" macos-universal.dmg ;;
+            linux)
+              tomar "$b/release/bundle/deb/*.deb" linux-x64.deb
+              tomar "$b/release/bundle/rpm/*.rpm" linux-x64.rpm
+              tomar "$b/release/bundle/appimage/*.AppImage" linux-x64.AppImage ;;
+          esac
+          ls -la salida
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: ${{ matrix.nombre }}
+          path: salida/*
+          if-no-files-found: error
+
+  publicar:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: compilar
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: salida
+          merge-multiple: true
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd salida
+          test "$(ls | wc -l)" -eq 5
+          sha256sum * > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Limpiador de disco ${GITHUB_REF_NAME#v}" --notes-file ../NOTAS.md *

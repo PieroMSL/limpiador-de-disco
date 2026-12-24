@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>NSDesktopFolderUsageDescription</key><string>Para medir cuánto ocupa tu Escritorio.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Para medir cuánto ocupan tus Documentos.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>Para medir cuánto ocupan tus Descargas.</string>
+<key>NSRemovableVolumesUsageDescription</key><string>Para analizar tus discos externos.</string>
+</dict></plist>
