@@ -3,13 +3,25 @@
   "productName": "Limpiador de disco",
   "mainBinaryName": "limpiador-de-disco",
   "identifier": "com.pieromsl.limpiador-de-disco",
-  "build": { "frontendDist": "../ui" },
+  "build": {
+    "frontendDist": "../ui"
+  },
   "app": {
     "withGlobalTauri": true,
-    "windows": [{ "title": "Limpiador de disco", "width": 1320, "height": 860, "minWidth": 420, "minHeight": 480 }],
+    "windows": [
+      {
+        "title": "Limpiador de disco",
+        "width": 1320,
+        "height": 860,
+        "minWidth": 420,
+        "minHeight": 480
+      }
+    ],
     "security": {
       "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'",
-      "capabilities": ["main"]
+      "capabilities": [
+        "main"
+      ]
     }
   },
   "bundle": {
@@ -19,9 +31,47 @@
     "category": "Utility",
     "shortDescription": "Analiza tus discos y los limpia con seguridad",
     "longDescription": "Muestra qué ocupa tus discos, recomienda qué borrar, limpia cachés y encuentra duplicados. Nada se borra sin tu confirmación.",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
-    "windows": { "nsis": { "installMode": "currentUser", "languages": ["Spanish", "English"], "installerIcon": "icons/icon.ico" } },
-    "macOS": { "minimumSystemVersion": "11.0", "signingIdentity": "-" },
-    "linux": { "deb": { "section": "utils", "recommends": ["libnotify-bin", "xdg-utils"] } }
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "Spanish",
+          "English"
+        ],
+        "installerIcon": "icons/icon.ico"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-"
+    },
+    "linux": {
+      "deb": {
+        "section": "utils",
+        "recommends": [
+          "libnotify-bin",
+          "xdg-utils"
+        ]
+      }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJFMzA5MDJEOTBCM0Y2REMKUldUYzlyT1FMWkF3TGhoMTVqTmZhSFJsSTRyMnV6UmFMWTBxQ3VTUGVXeXJiQTd3cDk1NzRUY3MK",
+      "endpoints": [
+        "https://github.com/PieroMSL/limpiador-de-disco/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

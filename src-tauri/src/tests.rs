@@ -3,7 +3,7 @@ use crate::actions::{self, check, move_work, stamp, HOOK, JOB, STOP, TEST_ENV};
 use crate::common::*;
 use crate::rules::{self, kind_of, Category};
 use crate::scan::{self, ScanResult, CANCEL, RESULTS};
-use crate::{auto, dupes, ntfs, sistema};
+use crate::{auto, dupes, ntfs, sistema, suggest};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
@@ -513,6 +513,60 @@ fn repeated_folder_loses_only_identical_files() {
         assert_eq!(exists(&b.p(p)), stays, "{p}");
     }
     assert!(dupes::remove_folder(&f, &g).is_err());
+}
+
+// ---------- Qué borrar ----------
+
+#[test]
+fn suggestions_delete_only_what_programs_recreate() {
+    let b = Box_::new();
+    b.write("users/ana/appdata/roaming/juego/cache/a.bin", &[1; 900]);
+    let save = b.write("users/ana/appdata/roaming/juego/partida.sav", &[1; 800]);
+    b.write("users/ana/appdata/roaming/juego.viejo/mundo.dat", &[1; 700]);
+    b.write("users/ana/appdata/local/package cache/setup.msi", &[1; 600]);
+    b.write("mis cosas/cache/foto.jpg", &[1; 500]);
+    b.write("app/target/CACHEDIR.TAG", b"x");
+    b.write("app/target/debug/app.exe", &[1; 400]);
+    b.write("otra/target/tesis.doc", &[1; 300]);
+    b.write("web/node_modules/x/i.js", &[1; 200]);
+    b.write("web/package.json", b"{}");
+    link(&b.p("mis cosas"), &b.p("app/target/enlace"));
+    b.rescan();
+    let tips = suggest::for_drive(&b.root);
+    let of = |id: &str| -> Vec<(String, bool)> {
+        tips["groups"].as_array().unwrap().iter().filter(|g| g["id"] == id).flat_map(|g| g["items"].as_array().unwrap())
+            .map(|i| (i["path"].as_str().unwrap().to_string(), i["forever"] == true)).collect()
+    };
+    let (cache, mine, old) = (b.p("users/ana/appdata/roaming/juego/cache"), b.p("mis cosas/cache"), b.p("users/ana/appdata/roaming/juego.viejo"));
+    let (target, modules) = (b.p("app/target"), b.p("web/node_modules"));
+    if cfg!(windows) {
+        assert_eq!(of("cache"), [(cache.clone(), true), (mine.clone(), false)]);
+        assert_eq!(of("vieja"), [(old.clone(), false)]);
+    }
+    assert_eq!(of("build"), [(target.clone(), true), (modules.clone(), true)]);
+    for no in ["otra/target", "users/ana/appdata/local/package cache", "users/ana/appdata/roaming/juego", "mis cosas/cache"] {
+        assert!(!suggest::disposable(&b.p(no)), "{no}");
+    }
+    suggest::remove(vec![target.clone(), modules.clone(), save.clone()], true).unwrap();
+    let j = wait();
+    assert_eq!(j.error, "");
+    assert!(j.result.contains("sin quitar"), "{}", j.result);
+    assert!(exists(&save) && exists(&b.p("mis cosas/cache/foto.jpg")) && exists(&b.p("otra/target/tesis.doc")) && exists(&b.p("web/package.json")));
+    assert!(!exists(&modules) && !exists(&b.p("app/target/debug")));
+    assert!(scan::entry(&modules).is_none());
+}
+
+#[test]
+fn deleting_works_while_a_scan_runs() {
+    let b = Box_::new();
+    b.write("web/node_modules/x/i.js", &[1; 200]);
+    b.write("web/package.json", b"{}");
+    b.rescan();
+    lk(&scan::PROGRESS).running = true;
+    let started = suggest::remove(vec![b.p("web/node_modules")], true);
+    let j = wait();
+    lk(&scan::PROGRESS).running = false;
+    assert!(started.is_ok() && j.error.is_empty() && !exists(&b.p("web/node_modules")));
 }
 
 // ---------- Avisos ----------

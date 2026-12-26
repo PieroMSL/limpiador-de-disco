@@ -285,3 +285,6 @@ dialog .actions{justify-content:flex-end;margin-top:20px}
 details{margin-top:8px}summary{cursor:pointer;color:var(--link)}
 .sticky{z-index:1}
 @media(max-width:760px){.side-copy{flex-wrap:wrap}.side-copy .grow{flex-basis:100%}}
+.cols.even{grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr))}
+.group>header .pick{align-items:flex-start}
+.btn.link{white-space:nowrap}

@@ -23,7 +23,7 @@ jobs:
         include:
           - { nombre: windows, os: windows-latest, args: "--bundles nsis" }
           - { nombre: linux, os: ubuntu-22.04, args: "--bundles deb,rpm,appimage" }
-          - { nombre: macos, os: macos-latest, args: "--target universal-apple-darwin --bundles dmg" }
+          - { nombre: macos, os: macos-latest, args: "--target universal-apple-darwin --bundles app,dmg" }
     name: ${{ matrix.nombre }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -53,6 +53,9 @@ jobs:
           cargo test --locked
       - name: Instaladores
         if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: npx -y @tauri-apps/cli@2.13.1 build ${{ matrix.args }} -- --locked
       - name: Reunir archivos
         if: startsWith(github.ref, 'refs/tags/v')
@@ -65,12 +68,16 @@ jobs:
           b="src-tauri/target"
           IFS=$'\n'
           case "${{ matrix.nombre }}" in
-            windows) tomar "$b/release/bundle/nsis/*-setup.exe" windows-x64-instalador.exe ;;
-            macos) tomar "$b/universal-apple-darwin/release/bundle/dmg/*.dmg" macos-universal.dmg ;;
+            windows) tomar "$b/release/bundle/nsis/*-setup.exe" windows-x64-instalador.exe
+              tomar "$b/release/bundle/nsis/*-setup.exe.sig" windows-x64-instalador.exe.sig ;;
+            macos) tomar "$b/universal-apple-darwin/release/bundle/dmg/*.dmg" macos-universal.dmg
+              tomar "$b/universal-apple-darwin/release/bundle/macos/*.app.tar.gz" macos-universal.app.tar.gz
+              tomar "$b/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig" macos-universal.app.tar.gz.sig ;;
             linux)
               tomar "$b/release/bundle/deb/*.deb" linux-x64.deb
               tomar "$b/release/bundle/rpm/*.rpm" linux-x64.rpm
-              tomar "$b/release/bundle/appimage/*.AppImage" linux-x64.AppImage ;;
+              tomar "$b/release/bundle/appimage/*.AppImage" linux-x64.AppImage
+              tomar "$b/release/bundle/appimage/*.AppImage.sig" linux-x64.AppImage.sig ;;
           esac
           ls -la salida
       - uses: actions/upload-artifact@v4
@@ -97,7 +104,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd salida
-          test "$(ls | wc -l)" -eq 5
+          test "$(ls | wc -l)" -eq 9
+          python3 ../latest.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" .
+          rm ./*.sig
           sha256sum * > SHA256SUMS.txt
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber *

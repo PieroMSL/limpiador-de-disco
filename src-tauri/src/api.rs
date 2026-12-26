@@ -3,81 +3,18 @@ use crate::common::*;
 use crate::rules::{self, advice, category, kind_of, type_of, CATEGORIES};
 use crate::scan::{self, growth, LOCK, PROGRESS, RESULTS};
 use crate::sistema as so;
-use crate::{actions, auto, dupes};
+use crate::{actions, auto, dupes, suggest, update};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
 const BIG_FILE: u64 = 200 * MB;
-
-/// La ruta ya está cubierta por una categoría de limpieza.
-fn managed(path: &str) -> bool {
-    let p = norm(path);
-    CATEGORIES.iter().flat_map(|c| &c.paths).map(|c| norm(c)).any(|c| inside(&p, &c) || inside(&c, &p))
-}
-
-fn recommendations() -> Vec<Value> {
-    let mut recs: Vec<(u64, Value)> = vec![];
-    let mut add = |size: u64, title: String, detail: String, action: Value| {
-        recs.push((size, json!({"title": title, "size": size, "detail": detail, "action": action})));
-    };
-    #[cfg(windows)]
-    {
-        let ram = so::ram();
-        for d in so::drives() {
-            for e in std::fs::read_dir(&d.root).into_iter().flatten().flatten() {
-                let (name, size) = (e.file_name().to_string_lossy().to_lowercase(), e.metadata().map(|m| m.len()).unwrap_or(0));
-                if name == "pagefile.sys" && ram > 0 && size > ram / 4 * 5 {
-                    add(size - ram, format!("Memoria virtual de {} en {}", fmt(size), &d.root[..2]),
-                        format!("Tu PC tiene {} de RAM. Un archivo de paginación de tamaño similar suele bastar. En Opciones avanzadas: \
-                                 Rendimiento, Configuración, Opciones avanzadas, Memoria virtual. Requiere reiniciar.", fmt(ram)),
-                        json!({"tool": "advanced", "label": "Abrir opciones"}));
-                } else if name == "hiberfil.sys" && size > GB {
-                    add(size, "Archivo de hibernación".into(), "Solo hace falta si usas Hibernar o Inicio rápido.".into(),
-                        json!({"tool": "storage", "label": "Ver almacenamiento"}));
-                }
-            }
-        }
-    }
-    let (size, items) = so::trash_info(None);
-    if size > 100 * MB {
-        add(size, "Papelera".into(), format!("{items} elementos. Revísala antes de vaciarla."), json!({"tool": "recycle", "label": "Abrir papelera"}));
-    }
-    let year = now() - 365 * DAY;
-    let (mut old, mut old_size) = (0, 0);
-    let downloads = dirs::download_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
-    for res in lk(&RESULTS).values() {
-        for (up, node) in &res.children {
-            for (s, p, dir) in node.kids.iter().filter(|k| k.2 && k.0 >= GB) {
-                if *dir && kind_of(p) == "cache" && kind_of(up) != "cache" && !managed(p) {
-                    add(*s, format!("Posible caché: {}{SEP}{}", base(up), base(p)), p.clone(), json!({"folder": p, "label": "Revisar"}));
-                } else if *p == downloads {
-                    add(*s, "Carpeta Descargas".into(), "Suele acumular instaladores viejos.".into(), json!({"folder": p, "label": "Revisar"}));
-                }
-            }
-        }
-        for b in res.big.iter().filter(|b| b.0 >= BIG_FILE && b.2 < year && kind_of(&b.1) == "tuyo") {
-            old += 1;
-            old_size += b.0;
-        }
-    }
-    if old > 0 {
-        add(old_size, format!("{old} archivos grandes sin cambios hace más de un año"), "Candidatos para mover a otro disco o borrar.".into(),
-            json!({"route": "archivos?edad=365", "label": "Ver archivos"}));
-    }
-    if let Some(d) = dupes::last().filter(|d| !d.groups.is_empty()) {
-        add(d.groups.iter().map(|g| g.size * (g.files.len() as u64 - 1)).sum(), "Archivos duplicados".into(),
-            format!("{} grupos con contenido idéntico.", d.groups.len()), json!({"route": "duplicados", "label": "Ver duplicados"}));
-    }
-    recs.sort_by_key(|r| std::cmp::Reverse(r.0));
-    recs.into_iter().take(10).map(|r| r.1).collect()
-}
 
 fn report() -> Value {
     scan::load_results();
     let scans: HashMap<String, Value> = lk(&RESULTS).iter().map(|(r, s)| {
         (r.clone(), json!({"time": s.time, "files": s.files, "total": s.total, "kinds": s.kinds, "types": s.types, "growth": growth(s)}))
     }).collect();
-    json!({"scans": scans, "recs": recommendations()})
+    json!({"scans": scans})
 }
 
 fn folder(path: &str) -> Res<Value> {
@@ -121,6 +58,8 @@ fn history() -> Value {
         } else {
             match r["accion"].as_str()? {
                 "papelera" => one("Enviado a la papelera", path.into(), 0, bytes),
+                "borrado" => one("Borrado para siempre", path.into(), bytes, 0),
+                "vaciar" => one("Papelera vaciada", path.into(), bytes, 0),
                 "duplicado" => one("Copia repetida borrada", path.into(), bytes, 0),
                 "mover" => one("Movido a otro disco", format!("{path} a {}", r["destino"].as_str()?),
                                if r["quedan"].as_u64() == Some(0) { bytes } else { 0 }, bytes),
@@ -157,7 +96,7 @@ fn clean(body: &Value) -> Res<Value> {
         return Err(format!("Cierra el programa antes de limpiar: {}", stuck.join(", ")).into());
     }
     let _guard = lk(&LOCK);
-    if actions::busy() {
+    if lk(&actions::JOB).running {
         return Err("Espera a que termine la tarea en curso.".into());
     }
     let out: HashMap<_, _> = cats.iter().map(|c| (c.id, rules::clean(c))).collect();
@@ -172,7 +111,7 @@ pub fn dispatch(name: &str, body: &Value) -> Res<Value> {
     let list = |k: &str| -> Res<Vec<String>> { serde_json::from_value(body[k].clone()).map_err(|_| BAD.into()) };
     let none = Value::Null;
     Ok(match name {
-        "state" => json!({"drives": so::drives(), "scan": *lk(&PROGRESS), "job": *lk(&actions::JOB),
+        "state" => json!({"drives": so::drives(), "scan": *lk(&PROGRESS), "job": *lk(&actions::JOB), "version": env!("CARGO_PKG_VERSION"), "update": *lk(&update::READY),
                           "os": {"name": so::OS, "sep": SEP, "fast": cfg!(windows), "tools": so::tools()}}),
         "report" => report(),
         "files" => big_files(),
@@ -183,6 +122,9 @@ pub fn dispatch(name: &str, body: &Value) -> Res<Value> {
         "history" => history(),
         "inspect" => actions::inspect(text("path")?)?,
         "categories" => categories(),
+        "suggest" => suggest::for_drive(text("root")?),
+        "remove" => { suggest::remove(list("paths")?, body["forever"] == true)?; none }
+        "empty_trash" => suggest::empty_trash(text("root")?)?,
         "preview" => {
             let mut files = rules::candidates(category(text("id")?).ok_or(BAD)?);
             files.sort_unstable_by_key(|f| std::cmp::Reverse(f.1));

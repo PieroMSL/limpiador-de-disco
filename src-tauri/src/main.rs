@@ -4,7 +4,7 @@
 //! - La limpieza solo borra lo definido en `rules::CATEGORIES`; la interfaz envía ids, nunca rutas.
 //! - Quitar y mover solo aceptan rutas vistas en un análisis que pasan `actions::check`.
 //! - Nunca se siguen enlaces.
-//! - La app no usa la red.
+//! - La red solo se usa para buscar actualizaciones firmadas en GitHub.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod actions;
@@ -17,6 +17,8 @@ mod ntfs;
 mod rules;
 mod scan;
 mod sistema;
+mod suggest;
+mod update;
 #[cfg(test)]
 mod tests;
 
@@ -32,6 +34,10 @@ async fn api(app: tauri::AppHandle, name: String, body: Value) -> Result<Value, 
         }
         app.exit(0);
         return Ok(Value::Null);
+    }
+    if name == "install_update" {
+        return tauri::async_runtime::spawn_blocking(move || update::install(&app).map(|_| Value::Null).map_err(common::Fail::text))
+            .await.map_err(|_| "Error interno.".to_string())?;
     }
     tauri::async_runtime::spawn_blocking(move || api::dispatch(&name, &body).map_err(common::Fail::text))
         .await.map_err(|_| "Error interno.".to_string())?
@@ -68,9 +74,11 @@ fn main() {
     }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             app.manage(open_lock());
             scan::load_results();
+            update::start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|w, event| {

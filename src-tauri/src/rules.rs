@@ -195,7 +195,7 @@ pub fn clean(cat: &Category) -> Cleaned {
     let mut out = Cleaned::default();
     let mut folders = BTreeSet::new();
     for (path, size) in candidates(cat) {
-        if fs::remove_file(&path).is_ok() {
+        if crate::sistema::remove(&path) {
             out.deleted += 1;
             out.freed += size;
             folders.extend(path.parent().map(Path::to_path_buf));
@@ -255,11 +255,21 @@ fn cached(part: &str) -> bool {
     (part.contains("cache") && part != "localcache") || part == "temp" || part == "tmp"
 }
 
+fn old_name(name: &str) -> bool {
+    [".old", ".viejo", ".bak", ".backup", "_old", "_backup", "-old", "-backup", " - copia", " - copy"].iter().any(|e| name.ends_with(e))
+}
+/// Copia vieja de los datos de un programa, como «juego.viejo» en AppData.
+pub fn old_copy(path: &str) -> bool {
+    old_name(&base(path).to_lowercase()) && base(parent(parent(path))).eq_ignore_ascii_case("appdata") && kind_of(path) == "tuyo"
+}
+
 /// Dentro de la carpeta de un usuario.
 fn user_kind(p: &[&str]) -> &'static str {
     let Some(first) = p.first() else { return "mixto" };
     let any_cache = p.iter().any(|x| cached(x));
     match *first {
+        // Respaldo que alguien dejó junto a los datos de programas: el programa ya no lo usa.
+        "appdata" if p.len() >= 3 && old_name(p[2]) => "tuyo",
         "appdata" => {
             if p.len() >= 3 && p[1] == "local" && p[2] == "programs" { "programas" }
             else if any_cache { "cache" } else { "apps" }

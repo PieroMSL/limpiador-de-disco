@@ -197,7 +197,7 @@ pub fn survey(path: &str, seconds: u64) -> Survey {
     out
 }
 
-fn on_drive(path: &str) -> Option<Drive> {
+pub fn on_drive(path: &str) -> Option<Drive> {
     drives().into_iter().filter(|d| d.mounts.iter().any(|m| path.starts_with(&join(m, "")))).max_by_key(|d| {
         d.mounts.iter().filter(|m| path.starts_with(&join(m, ""))).map(|m| m.len()).max()
     })
@@ -215,6 +215,7 @@ pub fn inspect(path: &str) -> Res<Value> {
     out["size"] = size.into();
     out["trash"] = trash_reason(path, size).into();
     out["targets"] = targets.into();
+    out["forever"] = crate::suggest::disposable(path).into();
     Ok(out)
 }
 
@@ -222,7 +223,7 @@ pub fn inspect(path: &str) -> Res<Value> {
 
 pub fn trash(path: &str) -> Res<Value> {
     let _guard = lk(&LOCK);
-    if busy() {
+    if lk(&JOB).running {
         return Err("Espera a que termine la tarea en curso.".into());
     }
     let (size, kept) = trash_now(path)?;
@@ -262,13 +263,14 @@ pub fn working() -> bool {
 }
 
 pub fn cancel() {
-    CANCEL.store(true, SeqCst);
-    STOP.store(true, SeqCst);
+    // La barra muestra primero el trabajo: se cancela lo que se ve.
+    if lk(&JOB).running { STOP.store(true, SeqCst) } else { CANCEL.store(true, SeqCst) }
 }
 
 pub fn start_job(kind: &str, title: String, work: impl FnOnce() -> Res<String> + Send + 'static) -> Res<()> {
     let _guard = lk(&LOCK);
-    if busy() {
+    // Un análisis en curso solo lee: no impide borrar ni mover.
+    if lk(&JOB).running {
         return Err("Espera a que termine la tarea en curso.".into());
     }
     STOP.store(false, SeqCst);

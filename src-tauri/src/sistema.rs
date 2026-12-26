@@ -177,6 +177,24 @@ pub fn trash_info(_: Option<&str>) -> (u64, u64) {
     let items = fs::read_dir(&dir).map(|d| d.flatten().filter(|e| e.file_name() != ".DS_Store").count()).unwrap_or(0);
     if items == 0 { (0, 0) } else { (crate::actions::survey(&dir, 4).size, items as u64) }
 }
+/// Vacía la papelera de un disco, sin preguntar.
+#[cfg(windows)]
+pub fn empty_trash(root: &str) -> Res<()> {
+    use windows_sys::Win32::UI::Shell::{SHEmptyRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND};
+    let code = unsafe { SHEmptyRecycleBinW(std::ptr::null_mut(), wide(root).as_ptr(), SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND) };
+    if code == 0 { Ok(()) } else { Err("Windows no pudo vaciar la papelera.".into()) }
+}
+#[cfg(target_os = "linux")]
+pub fn empty_trash(_: &str) -> Res<()> {
+    let all = trash::os_limited::list().map_err(|e| e.to_string())?;
+    trash::os_limited::purge_all(all).map_err(|e| format!("No se pudo vaciar la papelera: {e}").into())
+}
+#[cfg(target_os = "macos")]
+pub fn empty_trash(_: &str) -> Res<()> {
+    let ok = child("osascript").args(["-e", "tell application \"Finder\" to empty trash"]).output()?.status.success();
+    if ok { Ok(()) } else { Err("macOS no dejó vaciar la papelera. Vacíala desde el Dock.".into()) }
+}
+
 #[cfg(unix)]
 fn trash_dir() -> String {
     if cfg!(target_os = "macos") {
@@ -296,8 +314,18 @@ fn uninstall_entries() -> Vec<Program> {
 /// Carpeta (normalizada) -> programa instalado en ella.
 pub fn program_folders() -> HashMap<String, String> {
     #[cfg(windows)]
-    return uninstall_entries().into_iter().filter(|p| p.place.len() > 3 && Path::new(&p.place).is_absolute())
-        .map(|p| (norm(&p.place), p.name)).collect();
+    {
+        // Leer el registro tarda; una lista de sugerencias lo pide decenas de veces seguidas.
+        static LAST: std::sync::Mutex<Option<(std::time::Instant, HashMap<String, String>)>> = std::sync::Mutex::new(None);
+        let mut last = lk(&LAST);
+        if let Some((_, all)) = last.as_ref().filter(|l| l.0.elapsed().as_secs() < 10) {
+            return all.clone();
+        }
+        let all: HashMap<String, String> = uninstall_entries().into_iter().filter(|p| p.place.len() > 3 && Path::new(&p.place).is_absolute())
+            .map(|p| (norm(&p.place), p.name)).collect();
+        *last = Some((std::time::Instant::now(), all.clone()));
+        all
+    }
     #[cfg(unix)]
     HashMap::new()
 }
